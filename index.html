@@ -1,0 +1,70 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rare Find</title><meta name="description" content="A daily trivia game with open questions. The rarest valid answer scores the most.">
+<style>
+:root{--bg:#0e1411;--card:#161f19;--line:#25352a;--tx:#e9f4ec;--mut:#8fa896;--acc:#9be15d;--bad:#ff8a80;--gold:#ffd166}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.5 system-ui,sans-serif}
+main{max-width:680px;margin:0 auto;padding:16px 14px 56px}h1{font-size:30px;margin:4px 0}h1 span{color:var(--acc)}.sub{color:var(--mut);margin:0 0 12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin:12px 0}
+.q{font:700 21px Georgia,serif;margin:6px 0 12px}input[type=text]{width:100%;padding:11px;background:#0b110d;color:var(--tx);border:1px solid var(--line);border-radius:8px;font:inherit}
+button{background:var(--acc);color:#0b1a05;border:0;border-radius:8px;padding:10px 16px;font:700 15px system-ui;cursor:pointer}button:disabled{opacity:.5;cursor:wait}button.alt{background:transparent;color:var(--tx);border:1px solid var(--line)}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;align-items:center}.small{font-size:13px;color:var(--mut)}.err{color:var(--bad);min-height:18px;margin-top:6px}
+.tabs{display:flex;gap:8px}.tabs button{flex:1}.on{outline:2px solid var(--acc)}
+.big{font-size:34px;font-weight:800}.rare{color:var(--gold)}.ok{color:var(--acc)}.no{color:var(--bad)}
+.bar{height:10px;background:#0b110d;border-radius:99px;overflow:hidden;margin:6px 0}.bar i{display:block;height:100%;background:var(--gold)}
+.list div{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--line)}[hidden]{display:none!important}
+</style>
+<script defer src="https://cdn.jsdelivr.net/npm/@pollinations/ui@0.1.0-alpha.20/dist/connect.js"></script></head><body><main>
+<h1>Rare <span>Find</span></h1><p class="sub">Open questions with many right answers. The more unusual your correct answer, the more points you earn.</p>
+<div class="card"><polli-connect expiry="7" label="Connect your Pollinations account"></polli-connect>
+<p class="small">Sign in to play on your own Pollinations balance. No key is pasted or stored. The judge runs on a free model.</p></div>
+<div class="card"><div class="tabs"><button class="on" id="tday">Daily (UTC)</button><button class="alt" id="tprac">Practice</button></div>
+<div class="small" id="meta" style="margin-top:10px"></div><div class="q" id="q"></div>
+<input id="ans" type="text" maxlength="60" placeholder="Your answer" autocomplete="off">
+<div class="row"><button id="go">Submit answer</button><button class="alt" id="newq" hidden>Another question</button></div><div class="err" id="err"></div></div>
+<div class="card" id="out" hidden><div class="big" id="pts"></div><div id="verdict"></div><div class="bar"><i id="barf" style="width:0"></i></div><p class="small" id="note"></p>
+<div class="list" id="seen"></div><div class="row"><button class="alt" id="disp" hidden>Dispute this ruling</button><button class="alt" id="share">Copy result</button></div></div>
+<div class="card small" id="stats"></div>
+<p class="small" style="text-align:center;margin:24px 0"><a href="https://pollinations.ai/?ref=badge"><img alt="Made with pollinations.ai" height="28" src="https://raw.githubusercontent.com/pollinations/pollinations/main/packages/ui/src/brand/badge-made-with.svg"></a><br>The judge is an AI and can be wrong. Rarity counts answers seen on this device only (there is no server).</p>
+</main><script>
+const $=id=>document.getElementById(id),API="https://gen.pollinations.ai/v1/chat/completions",MODEL="x-ai/grok-4.7";
+const QS=["Name a country whose capital city has more than 5 million people.","Name an animal that can live more than 50 years.","Name a food that is usually eaten with chopsticks.","Name a famous painter who was born before 1800.","Name something that is bigger than a blue whale or about the same size.","Name a river that flows through more than one country.","Name a musical instrument that has strings.","Name a language spoken as a first language by more than 50 million people.","Name an element of the periodic table that is a gas at room temperature.","Name a sport that is played with a ball and a net.","Name a planet or moon in our solar system that has an atmosphere.","Name a famous scientist who won a Nobel Prize."];
+const dayIndex=()=>Math.floor(Date.UTC(new Date().getUTCFullYear(),new Date().getUTCMonth(),new Date().getUTCDate())/864e5);
+const utcDay=()=>new Date().toISOString().slice(0,10);
+let mode="daily",qi=0,last=null;
+const store={get(k,d){try{return JSON.parse(localStorage.getItem("rf:"+k))??d}catch(e){return d}},set(k,v){try{localStorage.setItem("rf:"+k,JSON.stringify(v))}catch(e){}}};
+const key=()=>{const pc=document.querySelector("polli-connect");return((pc&&pc.apiKey)||"").trim()};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function setQ(){qi=mode==="daily"?dayIndex()%QS.length:Math.floor(Math.random()*QS.length);$("q").textContent=QS[qi];$("meta").textContent=mode==="daily"?("Question for "+utcDay()+" (UTC). Everyone gets the same one."):"Practice question (random).";$("newq").hidden=mode==="daily";$("out").hidden=true;$("ans").value="";$("err").textContent="";
+ const done=mode==="daily"&&store.get("done:"+utcDay(),null);if(done){last=done;render(done,true)}}
+function stats(){const s=store.get("stats",{played:0,total:0,streak:0,lastDay:"",best:0});$("stats").textContent="Played "+s.played+" | Total points "+s.total+" | Daily streak "+s.streak+" | Best single answer "+s.best}
+function addStat(pts){const s=store.get("stats",{played:0,total:0,streak:0,lastDay:"",best:0});s.played++;s.total+=pts;s.best=Math.max(s.best,pts);
+ if(mode==="daily"){const y=new Date(Date.now()-864e5).toISOString().slice(0,10);s.streak=s.lastDay===utcDay()?s.streak:(s.lastDay===y?s.streak+1:1);s.lastDay=utcDay()}store.set("stats",s);stats()}
+function tally(q,canon){const t=store.get("seen:"+q,{});t[canon]=(t[canon]||0)+1;store.set("seen:"+q,t);return t}
+function render(r,fromSave){
+ $("out").hidden=false;$("disp").hidden=!!fromSave;
+ if(!r.valid){$("pts").textContent="0 points";$("pts").className="big no";$("verdict").innerHTML='<b class="no">Not a valid answer.</b> '+esc(r.fact||"");$("barf").style.width="0";$("note").textContent="";$("seen").innerHTML="";return}
+ $("pts").textContent=r.pts+" points";$("pts").className="big rare";$("verdict").innerHTML='<b class="ok">Valid.</b> '+esc(r.fact||"");$("barf").style.width=r.pts+"%";
+ $("note").textContent=r.n>1?("You gave '"+r.canon+"' "+r.count+" time(s) out of "+r.n+" answers seen on this device for this question."):"First valid answer seen on this device for this question: maximum rarity.";
+ $("seen").innerHTML=Object.entries(r.table||{}).sort((a,b)=>b[1]-a[1]).slice(0,6).map(([k,v])=>`<div><span>${esc(k)}</span><span>${v}</span></div>`).join("")}
+async function judge(k,q,a){
+ const SYS='You judge answers to an open trivia question that has MANY valid answers. Think step by step, then reply ONLY with JSON in this key order: {"fact":"one sentence of the relevant fact about the answer","valid":true|false,"canon":"answer normalised to 1-3 lowercase words, singular, no articles, fixing obvious aliases like nippon->japan"}. valid=true only if your own fact shows the answer satisfies the question.';
+ const r=await fetch(API,{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+k},body:JSON.stringify({model:MODEL,max_tokens:400,messages:[{role:"system",content:SYS},{role:"user",content:"QUESTION: "+q+"\nANSWER: "+a}]})});
+ const d=await r.json();if(!r.ok||d.error)throw new Error((d.error&&(d.error.message||d.error))||("HTTP "+r.status));
+ const m=(d.choices[0].message.content||"").match(/\{[\s\S]*\}/);if(!m)throw new Error("The judge sent no ruling. Try again.");const j=JSON.parse(m[0]);
+ return{valid:!!j.valid,canon:String(j.canon||a).toLowerCase().slice(0,40),fact:String(j.fact||"")}}
+async function run(redo){
+ const k=key(),err=$("err");err.textContent="";if(!k){err.textContent="Connect your Pollinations account first.";return}
+ const a=$("ans").value.trim();if(!a&&!redo){err.textContent="Type an answer first.";return}
+ if(mode==="daily"&&!redo&&store.get("done:"+utcDay(),null)){err.textContent="You already played today. Come back after 00:00 UTC, or use Practice.";return}
+ $("go").disabled=true;$("go").textContent="Judging...";
+ try{const q=QS[qi],j=await judge(k,q,a||last.answer);let r={...j,answer:a||last.answer,pts:0,count:0,n:0,table:{}};
+  if(j.valid){const t=tally(q,j.canon),n=Object.values(t).reduce((x,y)=>x+y,0);r.count=t[j.canon];r.n=n;r.table=t;r.pts=n<=1?100:Math.max(5,Math.round(100*(1-(r.count-1)/n)));r.pts=Math.min(100,r.pts)}
+  last=r;if(mode==="daily")store.set("done:"+utcDay(),r);addStat(r.pts);render(r,false)}
+ catch(e){err.textContent=(e.message||String(e))+" Your answer was not counted. Press Submit to try again."}
+ $("go").disabled=false;$("go").textContent="Submit answer"}
+$("go").onclick=()=>run(false);
+$("disp").onclick=async()=>{if(!last)return;const k=key();if(!k)return;$("disp").disabled=true;try{const j=await judge(k,QS[qi],last.answer+" (the player disputes the earlier ruling; judge again carefully)");$("verdict").innerHTML='<b class="ok">Re-check:</b> '+(j.valid?"valid":"still not valid")+". "+esc(j.fact)}catch(e){$("err").textContent=e.message}$("disp").disabled=false};
+$("share").onclick=async()=>{if(!last)return;const t="Rare Find "+(mode==="daily"?utcDay():"practice")+": "+(last.valid?last.pts+" points":"0 points");try{await navigator.clipboard.writeText(t);$("share").textContent="Copied"}catch(e){$("share").textContent=t}};
+$("tday").onclick=()=>{mode="daily";$("tday").className="on";$("tprac").className="alt";setQ()};$("tprac").onclick=()=>{mode="practice";$("tprac").className="on";$("tday").className="alt";setQ()};$("newq").onclick=setQ;
+stats();setQ();
+</script></body></html>
